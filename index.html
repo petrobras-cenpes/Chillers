@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Leitura IHMs Chillers</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --primary: #3b82f6;
+      --success: #10b981;
+      --warning: #f59e0b;
+      --border: #334155;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); padding-bottom: 40px; }
+    .container { max-width: 720px; margin: 0 auto; }
+    h1 { font-size: 1.25rem; margin: 0 0 12px; display: flex; justify-content: space-between; align-items: center; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+    .api-bar { display: flex; gap: 8px; margin-bottom: 6px; }
+    input[type="text"], input[type="password"] {
+      width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--border);
+      background: #0f172a; color: var(--text); font-size: 0.95rem;
+    }
+    .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+    .tab-btn {
+      padding: 10px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--card); color: var(--muted); font-weight: 600; cursor: pointer;
+    }
+    .tab-btn.active { background: var(--primary); color: white; border-color: var(--primary); }
+    .chiller-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+    .chiller-name { font-weight: 700; font-size: 1.05rem; }
+    .badge { font-size: 0.75rem; padding: 3px 8px; border-radius: 99px; background: var(--border); color: var(--muted); }
+    .badge.ok { background: rgba(16, 185, 129, 0.2); color: var(--success); }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .field label { display: block; font-size: 0.75rem; color: var(--muted); margin-bottom: 4px; }
+    .btn {
+      width: 100%; padding: 10px; border: none; border-radius: 8px; font-weight: 600;
+      font-size: 0.9rem; cursor: pointer; display: inline-flex; justify-content: center; align-items: center; gap: 6px;
+    }
+    .btn-cam { background: #334155; color: var(--text); margin-top: 6px; }
+    .btn-primary { background: var(--primary); color: white; }
+    .btn-success { background: var(--success); color: white; }
+    .btn-warning { background: var(--warning); color: #0f172a; }
+    .btn-danger { background: #ef4444; color: white; padding: 6px 10px; width: auto; font-size: 0.8rem; }
+    .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 16px; }
+    .actions-full { margin-top: 10px; }
+    .status { font-size: 0.8rem; color: #38bdf8; margin-top: 6px; min-height: 18px; }
+    input[type="file"] { display: none; }
+    .small-note { font-size: 0.75rem; color: var(--muted); margin-top: 4px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>
+      Ronda Chillers
+      <button class="btn btn-danger" onclick="resetarPeriodo()">Limpar</button>
+    </h1>
+
+    <div class="card">
+      <div style="font-size: 0.85rem; margin-bottom: 6px; color: var(--muted);">Chave API Gemini (salva apenas neste dispositivo):</div>
+      <div class="api-bar">
+        <input type="password" id="apiKey" placeholder="Cole sua AIza... aqui" onchange="salvarApiKey()">
+      </div>
+      <div class="small-note">Deixe em branco se o chiller estiver parado (sai como "-" na tabela).</div>
+    </div>
+
+    <div class="tabs">
+      <button id="tabInicio" class="tab-btn active" onclick="mudarPeriodo('inicio')">Início</button>
+      <button id="tabFinal" class="tab-btn" onclick="mudarPeriodo('final')">Final</button>
+    </div>
+
+    <div id="chillersContainer"></div>
+
+    <div class="actions">
+      <button class="btn btn-primary" onclick="copiarTSV()">Copiar p/ Teams</button>
+      <button class="btn btn-success" onclick="baixarCSV()">Baixar CSV (Excel)</button>
+    </div>
+    <div class="actions-full">
+      <button class="btn btn-warning" onclick="copiarCodigoHTML()">Copiar Código HTML (puro)</button>
+    </div>
+    <div id="toast" class="status" style="text-align: center; margin-top: 10px;"></div>
+  </div>
+
+  <script>
+    const EQUIPAMENTOS = [
+      "CAG1 UR-01A",
+      "CAG1 UR-01B",
+      "CAG1 UR-01C",
+      "CAG2 UR-01A",
+      "CAG2 UR-01B"
+    ];
+
+    function criarListaVazia() {
+      return EQUIPAMENTOS.map(nome => ({ nome, bdl: "", amps: "" }));
+    }
+
+    function lerStorage(chave, padrao) {
+      try {
+        const val = localStorage.getItem(chave);
+        return val ? JSON.parse(val) : padrao;
+      } catch (e) {
+        return padrao;
+      }
+    }
+
+    function gravarStorage(chave, valor) {
+      try {
+        localStorage.setItem(chave, typeof valor === "string" ? valor : JSON.stringify(valor));
+      } catch (e) {
+        console.warn("localStorage indisponível:", e);
+      }
+    }
+
+    let periodoAtual = "inicio";
+    let estado = lerStorage("chillers_ronda_v2", null);
+    if (!estado || !Array.isArray(estado.inicio) || !Array.isArray(estado.final)) {
+      estado = {
+        inicio: criarListaVazia(),
+        final: criarListaVazia()
+      };
+    }
+
+    try {
+      document.getElementById("apiKey").value = localStorage.getItem("gemini_api_key") || "";
+    } catch (e) {}
+
+    function salvarApiKey() {
+      gravarStorage("gemini_api_key", document.getElementById("apiKey").value.trim());
+      mostrarMsg("Chave API salva.");
+    }
+
+    function salvarDados() {
+      gravarStorage("chillers_ronda_v2", estado);
+    }
+
+    function mostrarMsg(texto) {
+      const t = document.getElementById("toast");
+      t.textContent = texto;
+      setTimeout(() => { if (t.textContent === texto) t.textContent = ""; }, 3500);
+    }
+
+    function mudarPeriodo(periodo) {
+      periodoAtual = periodo;
+      document.getElementById("tabInicio").classList.toggle("active", periodo === "inicio");
+      document.getElementById("tabFinal").classList.toggle("active", periodo === "final");
+      renderizar();
+    }
+
+    function renderizar() {
+      const container = document.getElementById("chillersContainer");
+      container.innerHTML = "";
+      const dados = estado[periodoAtual];
+
+      dados.forEach((c, idx) => {
+        const completo = c.amps !== "" && c.bdl !== "";
+        const card = document.createElement("div");
+        card.className = "card";
+        card.innerHTML = `
+          <div class="chiller-header">
+            <span class="chiller-name">${c.nome}</span>
+            <span class="badge ${completo ? 'ok' : ''}">${completo ? 'OK' : 'Pendente'}</span>
+          </div>
+          <div class="grid">
+            <div class="field">
+              <label>Base Demand Limit (%)</label>
+              <input type="text" inputmode="decimal" value="${c.bdl}" placeholder="-"
+                oninput="atualizarCampo(${idx}, 'bdl', this.value)">
+              <label class="btn btn-cam">
+                📷 Foto Setpoint
+                <input type="file" accept="image/*" capture="environment" onchange="processarFoto(event, ${idx}, 'bdl')">
+              </label>
+            </div>
+            <div class="field">
+              <label>AMPS (%)</label>
+              <input type="text" inputmode="decimal" value="${c.amps}" placeholder="-"
+                oninput="atualizarCampo(${idx}, 'amps', this.value)">
+              <label class="btn btn-cam">
+                📷 Foto Principal
+                <input type="file" accept="image/*" capture="environment" onchange="processarFoto(event, ${idx}, 'amps')">
+              </label>
+            </div>
+          </div>
+          <div class="status" id="status-${idx}"></div>
+        `;
+        container.appendChild(card);
+      });
+    }
+
+    function atualizarCampo(idx, campo, valor) {
+      estado[periodoAtual][idx][campo] = valor.trim();
+      salvarDados();
+      const card = document.getElementById("chillersContainer").children[idx];
+      const badge = card.querySelector(".badge");
+      const item = estado[periodoAtual][idx];
+      const completo = item.amps !== "" && item.bdl !== "";
+      badge.textContent = completo ? "OK" : "Pendente";
+      badge.className = "badge " + (completo ? "ok" : "");
+    }
+
+    function resetarPeriodo() {
+      const label = periodoAtual === "inicio" ? "Início" : "Final";
+      if (!confirm(`Limpar os valores de ${label}?`)) return;
+      estado[periodoAtual] = criarListaVazia();
+      salvarDados();
+      renderizar();
+      mostrarMsg(`Valores de ${label} limpos.`);
+    }
+
+    async function arquivoParaBase64(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(",")[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function processarFoto(event, idx, tipo) {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      let apiKey = "";
+      try {
+        apiKey = localStorage.getItem("gemini_api_key") || "";
+      } catch (e) {}
+      if (!apiKey) {
+        apiKey = document.getElementById("apiKey").value.trim();
+      }
+
+      const statusEl = document.getElementById(`status-${idx}`);
+      if (!apiKey) {
+        alert("Cole sua chave API do Gemini no topo do app primeiro.");
+        return;
+      }
+
+      statusEl.textContent = "Lendo imagem...";
+
+      try {
+        const base64Data = await arquivoParaBase64(file);
+        const prompt = tipo === "bdl"
+          ? "Extraia APENAS o número do parâmetro 'Base Demand Limit' nesta tela de IHM de chiller (sem o símbolo %). Responda somente com o número."
+          : "Extraia APENAS o número do parâmetro 'AMPS %' nesta tela de IHM de chiller (use ponto para decimal, se houver). Responda somente com o número.";
+
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{
+              parts: [
+                { text: prompt },
+                { inline_data: { mime_type: file.type || "image/jpeg", data: base64Data } }
+              ]
+            }]
+          })
+        });
+
+        const json = await res.json();
+        if (json.error) throw new Error(json.error.message);
+
+        const texto = json.candidates?.[0]?.content?.parts?.[0]?.text || "";
+        const numero = texto.replace(/[^\d.,]/g, "").trim();
+
+        if (!numero) {
+          statusEl.textContent = "Não foi possível ler o número. Digite manualmente.";
+          return;
+        }
+
+        estado[periodoAtual][idx][tipo] = numero;
+        salvarDados();
+        renderizar();
+        document.getElementById(`status-${idx}`).textContent = `Lido: ${numero}`;
+      } catch (err) {
+        console.error(err);
+        statusEl.textContent = "Erro na leitura: " + err.message;
+      }
+    }
+
+    function formatarValor(val) {
+      if (!val || val.trim() === "") return "-";
+      return String(val).replace(".", ",");
+    }
+
+    function dataHojeCurta() {
+      const d = new Date();
+      const dd = String(d.getDate()).padStart(2, "0");
+      const mm = String(d.getMonth() + 1).padStart(2, "0");
+      const aa = String(d.getFullYear()).slice(-2);
+      return `${dd}/${mm}/${aa}`;
+    }
+
+    function montarLinhas(separador) {
+      const data = dataHojeCurta();
+      const label = periodoAtual === "inicio" ? "Início" : "Final";
+      const dados = estado[periodoAtual];
+
+      const cabecalho = [`${data} ${label}`, ...dados.map(c => c.nome)].join(separador);
+      const linhaBdl = ["Base Demand Limit (%)", ...dados.map(c => formatarValor(c.bdl))].join(separador);
+      const linhaAmps = ["AMPS (%)", ...dados.map(c => formatarValor(c.amps))].join(separador);
+
+      return [cabecalho, linhaBdl, linhaAmps].join("\n");
+    }
+
+    function montarTabelaHTML() {
+      const data = dataHojeCurta();
+      const label = periodoAtual === "inicio" ? "Início" : "Final";
+      const dados = estado[periodoAtual];
+
+      const thStyle = "border:1px solid #000; padding:4px 6px; text-align:center; font-family:Arial; font-size:8pt; font-weight:bold;";
+      const tdStyle = "border:1px solid #000; padding:4px 6px; text-align:center; font-family:Arial; font-size:8pt;";
+      const tdLeft = "border:1px solid #000; padding:4px 6px; text-align:left; font-family:Arial; font-size:8pt;";
+
+      const cabecalho = `<th style="${thStyle}">${data}<br>${label}</th>` +
+        dados.map(c => {
+          const [cag, ur] = c.nome.split(" ");
+          return `<th style="${thStyle}">${cag}<br>${ur}</th>`;
+        }).join("");
+
+      const linhaBdl = `<td style="${tdLeft}">Base Demand Limit (%)</td>` +
+        dados.map(c => `<td style="${tdStyle}">${formatarValor(c.bdl)}</td>`).join("");
+
+      const linhaAmps = `<td style="${tdLeft}">AMPS (%)</td>` +
+        dados.map(c => `<td style="${tdStyle}">${formatarValor(c.amps)}</td>`).join("");
+
+      return `<table style="border-collapse:collapse;">
+  <tr>${cabecalho}</tr>
+  <tr>${linhaBdl}</tr>
+  <tr>${linhaAmps}</tr>
+</table>`;
+    }
+
+    async function copiarTSV() {
+      const html = montarTabelaHTML();
+      const tsv = montarLinhas("\t");
+
+      try {
+        const blobHtml = new Blob([html], { type: "text/html" });
+        const blobText = new Blob([tsv], { type: "text/plain" });
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            "text/html": blobHtml,
+            "text/plain": blobText
+          })
+        ]);
+        mostrarMsg("Tabela HTML copiada! Cole no Teams ou direto no sistema.");
+      } catch (err) {
+        await navigator.clipboard.writeText(tsv);
+        mostrarMsg("Copiado como texto (TSV).");
+      }
+    }
+
+    async function copiarCodigoHTML() {
+      const html = montarTabelaHTML();
+      try {
+        await navigator.clipboard.writeText(html);
+        mostrarMsg("Código HTML puro copiado!");
+      } catch (err) {
+        mostrarMsg("Erro ao copiar código HTML.");
+      }
+    }
+
+    function baixarCSV() {
+      const csv = montarLinhas(";");
+      const label = periodoAtual === "inicio" ? "inicio" : "final";
+      const dataArquivo = dataHojeCurta().replace(/\//g, "-");
+      const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `ronda_chillers_${dataArquivo}_${label}.csv`;
+      a.click();
+      mostrarMsg("CSV baixado!");
+    }
+
+    renderizar();
+  </script>
+</body>
+</html>
