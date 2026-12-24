@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Leitura IHMs Chillers</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --primary: #3b82f6;
+      --success: #10b981;
+      --border: #334155;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); padding-bottom: 40px; }
+    h1 { font-size: 1.25rem; margin: 0 0 12px; display: flex; justify-content: space-between; align-items: center; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+    .api-bar { display: flex; gap: 8px; margin-bottom: 12px; }
+    input[type="text"], input[type="password"] {
+      width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--border);
+      background: #0f172a; color: var(--text); font-size: 0.95rem;
+    }
+    .chiller-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+    .chiller-name { font-weight: 700; font-size: 1.05rem; }
+    .badge { font-size: 0.75rem; padding: 3px 8px; border-radius: 99px; background: var(--border); color: var(--muted); }
+    .badge.ok { background: rgba(16, 185, 129, 0.2); color: var(--success); }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .field label { display: block; font-size: 0.75rem; color: var(--muted); margin-bottom: 4px; }
+    .btn {
+      width: 100%; padding: 10px; border: none; border-radius: 8px; font-weight: 600;
+      font-size: 0.9rem; cursor: pointer; display: inline-flex; justify-content: center; align-items: center; gap: 6px;
+    }
+    .btn-cam { background: #334155; color: var(--text); margin-top: 6px; }
+    .btn-primary { background: var(--primary); color: white; }
+    .btn-success { background: var(--success); color: white; }
+    .btn-danger { background: #ef4444; color: white; padding: 6px 10px; width: auto; font-size: 0.8rem; }
+    .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 16px; }
+    .status { font-size: 0.8rem; color: #38bdf8; margin-top: 6px; min-height: 18px; }
+    input[type="file"] { display: none; }
+    .small-note { font-size: 0.75rem; color: var(--muted); margin-top: 6px; }
+  </style>
+</head>
+<body>
+
+  <h1>
+    Ronda Chillers (IHMs)
+    <button class="btn btn-danger" onclick="resetarDados()">Limpar dia</button>
+  </h1>
+
+  <!-- Configuração da Chave API -->
+  <div class="card">
+    <div style="font-size: 0.85rem; margin-bottom: 6px; color: var(--muted);">Chave API Gemini (salva apenas neste celular):</div>
+    <div class="api-bar">
+      <input type="password" id="apiKey" placeholder="Cole sua AIza... aqui" onchange="salvarApiKey()">
+    </div>
+    <div class="small-note">Sem a chave, você ainda pode digitar os números e exportar a planilha.</div>
+  </div>
+
+  <!-- Lista dos 5 Chillers -->
+  <div id="chillersContainer"></div>
+
+  <!-- Ações de Exportação -->
+  <div class="actions">
+    <button class="btn btn-primary" onclick="copiarTSV()">Copiar p/ Teams</button>
+    <button class="btn btn-success" onclick="baixarCSV()">Baixar CSV (Excel)</button>
+  </div>
+  <div id="toast" class="status" style="text-align: center; margin-top: 10px;"></div>
+
+  <script>
+    // Nomes dos 5 chillers (ajuste conforme sua planta)
+    const DEFAULT_CHILLERS = [
+      { id: 1, nome: "CAG-2 UR 01 A", amps: "", bdl: "" },
+      { id: 2, nome: "CAG-2 UR 02 A", amps: "", bdl: "" },
+      { id: 3, nome: "CAG-2 UR 03 A", amps: "", bdl: "" },
+      { id: 4, nome: "CAG-2 UR 04 A", amps: "", bdl: "" },
+      { id: 5, nome: "CAG-2 UR 05 A", amps: "", bdl: "" }
+    ];
+
+    let dados = JSON.parse(localStorage.getItem("chillers_ronda_v1")) || DEFAULT_CHILLERS;
+    document.getElementById("apiKey").value = localStorage.getItem("gemini_api_key") || "";
+
+    function salvarApiKey() {
+      localStorage.setItem("gemini_api_key", document.getElementById("apiKey").value.trim());
+      mostrarMsg("Chave API salva.");
+    }
+
+    function salvarDados() {
+      localStorage.setItem("chillers_ronda_v1", JSON.stringify(dados));
+    }
+
+    function mostrarMsg(texto) {
+      const t = document.getElementById("toast");
+      t.textContent = texto;
+      setTimeout(() => { if (t.textContent === texto) t.textContent = ""; }, 3500);
+    }
+
+    function renderizar() {
+      const container = document.getElementById("chillersContainer");
+      container.innerHTML = "";
+
+      dados.forEach((c, idx) => {
+        const completo = c.amps !== "" && c.bdl !== "";
+        const card = document.createElement("div");
+        card.className = "card";
+        card.innerHTML = `
+          <div class="chiller-header">
+            <span class="chiller-name">${c.nome}</span>
+            <span class="badge ${completo ? 'ok' : ''}">${completo ? 'OK' : 'Pendente'}</span>
+          </div>
+          <div class="grid">
+            <div class="field">
+              <label>Base Demand Limit (%)</label>
+              <input type="text" inputmode="decimal" value="${c.bdl}" placeholder="Ex: 98"
+                oninput="atualizarCampo(${idx}, 'bdl', this.value)">
+              <label class="btn btn-cam">
+                📷 Foto Setpoint
+                <input type="file" accept="image/*" capture="environment" onchange="processarFoto(event, ${idx}, 'bdl')">
+              </label>
+            </div>
+            <div class="field">
+              <label>AMPS %</label>
+              <input type="text" inputmode="decimal" value="${c.amps}" placeholder="Ex: 92.1"
+                oninput="atualizarCampo(${idx}, 'amps', this.value)">
+              <label class="btn btn-cam">
+                📷 Foto Principal
+                <input type="file" accept="image/*" capture="environment" onchange="processarFoto(event, ${idx}, 'amps')">
+              </label>
+            </div>
+          </div>
+          <div class="status" id="status-${idx}"></div>
+        `;
+        container.appendChild(card);
+      });
+    }
+
+    function atualizarCampo(idx, campo, valor) {
+      dados[idx][campo] = valor.trim();
+      salvarDados();
+      const card = document.getElementById("chillersContainer").children[idx];
+      const badge = card.querySelector(".badge");
+      const completo = dados[idx].amps !== "" && dados[idx].bdl !== "";
+      badge.textContent = completo ? "OK" : "Pendente";
+      badge.className = "badge " + (completo ? "ok" : "");
+    }
+
+    function resetarDados() {
+      if (!confirm("Limpar os valores lidos de hoje?")) return;
+      dados = DEFAULT_CHILLERS.map(c => ({ ...c, amps: "", bdl: "" }));
+      salvarDados();
+      renderizar();
+      mostrarMsg("Valores limpos.");
+    }
+
+    async function comprimirImagem(file, maxLargura = 1280) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        const url = URL.createObjectURL(file);
+        img.onload = () => {
+          URL.revokeObjectURL(url);
+          let { width, height } = img;
+          if (width > maxLargura) {
+            height = Math.round((height * maxLargura) / width);
+            width = maxLargura;
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, width, height);
+          const dataUrl = canvas.toDataURL("image/jpeg", 0.8);
+          resolve(dataUrl.split(",")[1]);
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          reject(new Error("Não foi possível abrir a imagem."));
+        };
+        img.src = url;
+      });
+    }
+
+    async function processarFoto(event, idx, tipo) {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      const apiKey = localStorage.getItem("gemini_api_key");
+      const statusEl = document.getElementById(`status-${idx}`);
+
+      if (!apiKey) {
+        alert("Cole sua chave API do Gemini no topo do app primeiro.");
+        event.target.value = "";
+        return;
+      }
+
+      statusEl.textContent = "Comprimindo foto...";
+
+      try {
+        const base64Data = await comprimirImagem(file);
+        statusEl.textContent = "Enviando para o Gemini...";
+
+        const prompt = tipo === "bdl"
+          ? "Extraia APENAS o número do parâmetro 'Base Demand Limit' nesta tela de IHM de chiller (sem o símbolo %). Responda somente com o número."
+          : "Extraia APENAS o número do parâmetro 'AMPS %' nesta tela de IHM de chiller (use ponto para decimal, se houver). Responda somente com o número.";
+
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 20000);
+
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${apiKey}`;
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            contents: [{
+              parts: [
+                { text: prompt },
+                { inline_data: { mime_type: "image/jpeg", data: base64Data } }
+              ]
+            }]
+          })
+        });
+
+        clearTimeout(timeoutId);
+
+        if (!res.ok) {
+          const errText = await res.text();
+          throw new Error(`HTTP ${res.status}: ${errText.slice(0, 120)}`);
+        }
+
+        const json = await res.json();
+        if (json.error) throw new Error(json.error.message);
+
+        const texto = json.candidates?.[0]?.content?.parts?.[0]?.text || "";
+        const numero = texto.replace(/[^\d.,]/g, "").trim();
+
+        if (!numero) {
+          statusEl.textContent = "Não foi possível ler o número. Digite manualmente.";
+          return;
+        }
+
+        dados[idx][tipo] = numero;
+        salvarDados();
+        renderizar();
+        document.getElementById(`status-${idx}`).textContent = `Lido: ${numero}`;
+      } catch (err) {
+        console.error(err);
+        if (err.name === "AbortError") {
+          statusEl.textContent = "Tempo esgotado (20s). Verifique sua conexão (tente no 4G/5G).";
+        } else {
+          statusEl.textContent = "Erro: " + err.message;
+        }
+      } finally {
+        event.target.value = "";
+      }
+    }
+
+    function formatarVirgula(val) {
+      return String(val).replace(".", ",");
+    }
+
+    function copiarTSV() {
+      const hoje = new Date().toLocaleDateString("pt-BR");
+      const linhas = ["Data\tChiller\tAMPS %\tBase Demand Limit %"];
+      dados.forEach(c => {
+        linhas.push(`${hoje}\t${c.nome}\t${formatarVirgula(c.amps)}\t${formatarVirgula(c.bdl)}`);
+      });
+      navigator.clipboard.writeText(linhas.join("\n")).then(() => {
+        mostrarMsg("Copiado! Cole no Teams (Ctrl+V no Excel).");
+      });
+    }
+
+    function baixarCSV() {
+      const hoje = new Date().toLocaleDateString("pt-BR");
+      const linhas = ["Data;Chiller;AMPS %;Base Demand Limit %"];
+      dados.forEach(c => {
+        linhas.push(`${hoje};${c.nome};${formatarVirgula(c.amps)};${formatarVirgula(c.bdl)}`);
+      });
+      const blob = new Blob(["\uFEFF" + linhas.join("\n")], { type: "text/csv;charset=utf-8;" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `ronda_chillers_${hoje.replace(/\//g, "-")}.csv`;
+      a.click();
+      mostrarMsg("CSV baixado!");
+    }
+
+    renderizar();
+  </script>
+</body>
+</html>
